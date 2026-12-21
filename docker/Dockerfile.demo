@@ -1,0 +1,46 @@
+# Semantically Guided Feature Matching for Visual SLAM (ICRA 2024): replication image.
+#
+# The upstream `dockerfile` clones OpenCV's default branch unpinned (now 5.x, which no longer ships
+# opencv2/features2d.hpp) and builds it from source; this image uses Ubuntu 22.04's
+# OpenCV 4.5.4 packages and the same LibTorch 1.9.1 (CPU) the upstream file downloads.
+# main.cc does not compile as tracked and src/SPextractor.cc dereferences a null pointer;
+# docker/patch_main.sh makes fixed copies of both at build
+# time (upstream files are not modified).
+#
+# Build:  docker build -f docker/Dockerfile.demo -t osrr/sgfm:demo .
+#         (kept in docker/ because a Dockerfile next to the upstream lowercase `dockerfile`
+#         would clash on case-insensitive file systems)
+# Demo (CPU only, ~1 min): semantic vs plain ORB matching + ORB-SLAM2 initialisation on the
+#         bundled KITTI 00 pair, errors against the bundled ground truth:
+#         docker run --rm osrr/sgfm:demo
+# Also try the SuperPoint extractor (bundled weights, CPU inference):
+#         docker run --rm -e DEMO_SUPERPOINT=1 osrr/sgfm:demo
+# Full evaluation of the paper's code (250 reference frames x intervals 5/10/15) on your own
+# sequence laid out as in README.md (images/, semantic_images/, config.txt, groundtruth.txt):
+#         docker run --rm -v <data>:/data:ro osrr/sgfm:demo /opt/sgfm/bin/main_fixed /data
+
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential cmake pkg-config ca-certificates wget unzip libopencv-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG LIBTORCH_URL=https://download-r2.pytorch.org/libtorch/cpu/libtorch-cxx11-abi-shared-with-deps-1.9.1%2Bcpu.zip
+RUN wget -q -O /tmp/libtorch.zip "$LIBTORCH_URL" \
+    && unzip -q /tmp/libtorch.zip -d /usr/local \
+    && rm /tmp/libtorch.zip
+ENV Torch_DIR=/usr/local/libtorch/share/cmake/Torch
+
+COPY . /opt/sgfm/src
+ARG BUILD_JOBS=3
+RUN cmake -S /opt/sgfm/src/docker -B /opt/sgfm/build -DCMAKE_INSTALL_PREFIX=/opt/sgfm \
+    && cmake --build /opt/sgfm/build -j"${BUILD_JOBS}" \
+    && cmake --install /opt/sgfm/build \
+    && rm -rf /opt/sgfm/build
+ENV LD_LIBRARY_PATH=/opt/sgfm/lib:/usr/local/libtorch/lib
+
+RUN useradd -m -u 1000 sgfm
+USER sgfm
+WORKDIR /opt/sgfm/src
+CMD ["/opt/sgfm/src/docker/run_demo.sh"]
